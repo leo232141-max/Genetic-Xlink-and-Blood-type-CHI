@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>遺傳樹狀圖實驗（中文版）</title>
+  <style>
+    :root{
+      --bg:#f4f6fb;
+      --card:#ffffff;
+      --text:#1f2937;
+      --muted:#6b7280;
+      --line:#111827;
+      --pink:#efb3c9;
+      --orange:#fcb24a;
+      --cyan:#ecfeff;
+      --border:#e5e7eb;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",Arial,sans-serif;
+      background:var(--bg);
+      color:var(--text);
+    }
+    .wrap{max-width:1700px;margin:0 auto;padding:0.9rem}
+    .title{font-size:.96rem;font-weight:800;margin-bottom:.15rem}
+    .sub{font-size:.72rem;color:var(--muted);margin-bottom:.75rem}
+    .grid{display:grid;grid-template-columns:1fr;gap:.8rem}
+    .card{
+      background:var(--card);
+      border:1px solid var(--border);
+      border-radius:12px;
+      padding:.75rem;
+    }
+    .sec{font-weight:700;font-size:.8rem;margin-bottom:.45rem}
+    .row{display:grid;grid-template-columns:1fr;gap:.3rem;margin-bottom:.5rem}
+    label{font-size:.74rem;font-weight:600}
+    select{
+      width:100%;
+      padding:.38rem .48rem;
+      border:1px solid #d1d5db;
+      border-radius:8px;
+      background:#fff;
+      font-size:.76rem;
+    }
+    .hint{
+      font-size:.68rem;
+      color:#475569;
+      background:#f8fafc;
+      border:1px solid #e2e8f0;
+      border-radius:8px;
+      padding:.42rem .5rem;
+    }
+    .chips{display:flex;flex-wrap:wrap;gap:.3rem}
+    .chip{
+      border:1px solid #dbeafe;
+      background:#eff6ff;
+      color:#1e3a8a;
+      border-radius:999px;
+      padding:.1rem .42rem;
+      font-size:.66rem;
+      font-weight:600;
+    }
+    .svgbox{
+      border:1px solid var(--border);
+      border-radius:12px;
+      overflow:hidden;
+      background:#fff;
+      min-height:840px;
+    }
+    svg{
+      width:100%;
+      height:840px;
+      display:block;
+    }
+    @media (min-width:1200px){
+      .grid{grid-template-columns:280px 1fr}
+    }
+    @media (max-width:980px){
+      .svgbox{min-height:650px}
+      svg{height:650px}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="title">遺傳樹狀圖互動實驗</div>
+    <div class="sub">親代 → 配子 → 子代</div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="sec">設定</div>
+
+        <div class="row">
+          <label for="mode">遺傳模式</label>
+          <select id="mode">
+            <option value="xlinked">X 連鎖（Xᵀ / Xᵗ）</option>
+            <option value="abo">ABO 血型（Iᴬ / Iᴮ）</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <label id="p1Label" for="p1">親代 1</label>
+          <select id="p1"></select>
+        </div>
+
+        <div class="row">
+          <label id="p2Label" for="p2">親代 2</label>
+          <select id="p2"></select>
+        </div>
+
+        <div class="hint" id="hint"></div>
+
+        <div class="sec" style="margin-top:.55rem">子代基因型比例</div>
+        <div class="chips" id="genoChips"></div>
+
+        <div class="sec" style="margin-top:.55rem">子代表現型比例</div>
+        <div class="chips" id="phenoChips"></div>
+      </div>
+
+      <div class="card">
+        <div class="sec">樹狀圖（含連線）</div>
+        <div class="svgbox">
+          <svg id="svg" viewBox="0 0 1700 920" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const modeEl = document.getElementById("mode");
+    const p1El = document.getElementById("p1");
+    const p2El = document.getElementById("p2");
+    const p1LabelEl = document.getElementById("p1Label");
+    const p2LabelEl = document.getElementById("p2Label");
+    const hintEl = document.getElementById("hint");
+    const genoChipsEl = document.getElementById("genoChips");
+    const phenoChipsEl = document.getElementById("phenoChips");
+    const svg = document.getElementById("svg");
+
+    const W = 1700;
+
+    const CFG = {
+      xlinked: {
+        p1Label: "母本 genotype",
+        p2Label: "父本 genotype",
+        options1: ["XTXT","XTXt","XtXt"],
+        options2: ["XTY","XtY"],
+        hint: "X 連鎖：母本為 XX，父本為 XY；T 對 t 顯性。"
+      },
+      abo: {
+        p1Label: "親代 1 genotype",
+        p2Label: "親代 2 genotype",
+        options1: ["IAIA","IAi","IBIB","IBi","IAIB","ii"],
+        options2: ["IAIA","IAi","IBIB","IBi","IAIB","ii"],
+        hint: "ABO：I^A 與 I^B 共顯性，兩者對 i 顯性。"
+      }
+    };
+
+    function pct(v){ return (v * 100).toFixed(1) + "%"; }
+    function clear(el){ while(el.firstChild) el.removeChild(el.firstChild); }
+    function addMap(m,k,v){ m.set(k,(m.get(k)||0)+v); }
+
+    function displayOption(mode, value){
+      if(mode === "xlinked"){
+        return value.replaceAll("XT","Xᵀ").replaceAll("Xt","Xᵗ");
+      }
+      if(mode === "abo"){
+        return value.replaceAll("IA","Iᴬ").replaceAll("IB","Iᴮ");
+      }
+      return value;
+    }
+
+    function gametes(mode, geno, role){
+      if(mode === "xlinked"){
+        if(role === "female"){
+          if(geno === "XTXT") return [{a:"XT",p:1}];
+          if(geno === "XTXt") return [{a:"XT",p:0.5},{a:"Xt",p:0.5}];
+          return [{a:"Xt",p:1}];
+        }
+        if(geno === "XTY") return [{a:"XT",p:0.5},{a:"Y",p:0.5}];
+        return [{a:"Xt",p:0.5},{a:"Y",p:0.5}];
+      }
+
+      if(mode === "abo"){
+        if(geno === "IAIA") return [{a:"IA",p:1}];
+        if(geno === "IAi") return [{a:"IA",p:0.5},{a:"i",p:0.5}];
+        if(geno === "IBIB") return [{a:"IB",p:1}];
+        if(geno === "IBi") return [{a:"IB",p:0.5},{a:"i",p:0.5}];
+        if(geno === "IAIB") return [{a:"IA",p:0.5},{a:"IB",p:0.5}];
+        return [{a:"i",p:1}];
+      }
+      return [];
+    }
+
+    function combine(mode, egg, sperm){
+      if(mode === "xlinked"){
+        if(sperm === "Y") return egg + "Y";
+        const sorted = [egg, sperm].sort((a,b)=>a === "XT" ? -1 : 1);
+        return sorted.join("");
+      }
+
+      const rank = { IA:0, IB:1, i:2 };
+      const sorted = [egg, sperm].sort((a,b)=>rank[a] - rank[b]);
+      const pair = sorted.join("+");
+      if(pair === "IA+IA") return "IAIA";
+      if(pair === "IA+i") return "IAi";
+      if(pair === "IB+IB") return "IBIB";
+      if(pair === "IB+i") return "IBi";
+      if(pair === "IA+IB") return "IAIB";
+      return "ii";
+    }
+
+    function phenotype(mode, g){
+      if(mode === "xlinked"){
+        const affected = g === "XtXt" || g === "XtY";
+        const sex = g.includes("Y") ? "男性" : "女性";
+        return (affected ? "隱性表現" : "顯性表現") + " · " + sex;
+      }
+      if(g === "IAIA" || g === "IAi") return "A 型";
+      if(g === "IBIB" || g === "IBi") return "B 型";
+      if(g === "IAIB") return "AB 型";
+      return "O 型";
+    }
+
+    function formatHTML(mode, s){
+      if(mode === "xlinked"){
+        return s.replaceAll("XT", "X<sup>T</sup>").replaceAll("Xt", "X<sup>t</sup>");
+      }
+      if(mode === "abo"){
+        return s.replaceAll("IA", "I<sup>A</sup>").replaceAll("IB", "I<sup>B</sup>");
+      }
+      return s;
+    }
+
+    function cross(mode, p1, p2){
+      const g1 = gametes(mode, p1, mode === "xlinked" ? "female" : "any");
+      const g2 = gametes(mode, p2, mode === "xlinked" ? "male" : "any");
+
+      const combos = [];
+      const genoMap = new Map();
+      const phMap = new Map();
+
+      for(const a of g1){
+        for(const b of g2){
+          const child = combine(mode, a.a, b.a);
+          const pr = a.p * b.p;
+          combos.push({ left:a.a, right:b.a, child, p:pr });
+          addMap(genoMap, child, pr);
+          addMap(phMap, phenotype(mode, child), pr);
+        }
+      }
+
+      const geno = [...genoMap.entries()].map(([k,v])=>({k,v})).sort((x,y)=>y.v-x.v);
+      const ph = [...phMap.entries()].map(([k,v])=>({k,v})).sort((x,y)=>y.v-x.v);
+
+      return { g1, g2, combos, geno, ph };
+    }
+
+    function renderChips(target, arr, mode){
+      clear(target);
+      arr.forEach(item=>{
+        const span = document.createElement("span");
+        span.className = "chip";
+        span.innerHTML = `${formatHTML(mode, item.k)}：${pct(item.v)}`;
+        target.appendChild(span);
+      });
+    }
+
+    function S(tag, attrs = {}, text = ""){
+      const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      Object.entries(attrs).forEach(([k,v]) => e.setAttribute(k, v));
+      if(text) e.textContent = text;
+      return e;
+    }
+
+    function line(x1,y1,x2,y2,w=4){
+      svg.appendChild(S("line", {
+        x1,y1,x2,y2,
+        stroke:"#111827",
+        "stroke-width":w,
+        "stroke-linecap":"round"
+      }));
+    }
+
+    function drawGenotypeText(x, y, text, size, mode, anchor = "middle") {
+      const t = S("text", { x, y, "text-anchor": anchor, "font-size": size, fill: "#111" });
+
+      if (mode === "xlinked") {
+        let i = 0;
+        while (i < text.length) {
+          if (text[i] === "X" && i + 1 < text.length && (text[i+1] === "T" || text[i+1] === "t")) {
+            t.appendChild(S("tspan", {}, "X"));
+            t.appendChild(S("tspan", {
+              "font-size": Math.round(size * 0.6),
+              "baseline-shift": "super"
+            }, text[i+1]));
+            i += 2;
+          } else {
+            t.appendChild(S("tspan", {}, text[i]));
+            i += 1;
+          }
+        }
+        svg.appendChild(t);
+        return;
+      }
+
+      if (mode === "abo") {
+        let i = 0;
+        while (i < text.length) {
+          const two = text.slice(i, i + 2);
+          if (two === "IA" || two === "IB") {
+            t.appendChild(S("tspan", {}, "I"));
+            t.appendChild(S("tspan", {
+              "font-size": Math.round(size * 0.6),
+              "baseline-shift": "super"
+            }, two[1]));
+            i += 2;
+          } else {
+            t.appendChild(S("tspan", {}, text[i]));
+            i += 1;
+          }
+        }
+        svg.appendChild(t);
+        return;
+      }
+
+      t.textContent = text;
+      svg.appendChild(t);
+    }
+
+    function rectNode(x,y,w,h,fill,genoText,subLines=[],mode="abo"){
+      svg.appendChild(S("rect",{x,y,width:w,height:h,fill,stroke:"none"}));
+      drawGenotypeText(x + w/2, y + 40, genoText, 26, mode, "middle");
+
+      subLines.forEach((txt, idx) => {
+        svg.appendChild(S("text",{
+          x:x+w/2,
+          y:y + 68 + idx * 14,
+          "text-anchor":"middle",
+          "font-size":"11",
+          fill:"#111"
+        }, txt));
+      });
+    }
+
+    function circleNode(cx,cy,r,fill,text,mode="abo"){
+      svg.appendChild(S("circle",{cx,cy,r,fill,stroke:"none"}));
+      drawGenotypeText(cx, cy + 5, text, 23, mode, "middle");
+    }
+
+    function childSubLines(mode, child, prob){
+      if(mode === "xlinked"){
+        const isRecessive = child === "XtXt" || child === "XtY";
+        const sex = child.includes("Y") ? "男性" : "女性";
+        return [
+          isRecessive ? "隱性表現" : "顯性表現",
+          `${sex} · ${pct(prob)}`
+        ];
+      }
+      return [`${phenotype(mode, child)} · ${pct(prob)}`];
+    }
+
+    function draw(mode, p1, p2){
+      clear(svg);
+
+      const data = cross(mode, p1, p2);
+      renderChips(genoChipsEl, data.geno, mode);
+      renderChips(phenoChipsEl, data.ph, mode);
+
+      // 對齊三個左側標籤
+      const labelX = 80;
+      svg.appendChild(S("text",{x:labelX,y:115,"font-size":"28",fill:"#111"},"親代"));
+      svg.appendChild(S("text",{x:labelX,y:330,"font-size":"28",fill:"#111"},"配子"));
+      svg.appendChild(S("text",{x:labelX,y:665,"font-size":"28",fill:"#111"},"子代"));
+
+      const P1 = {x:700,y:70,w:150,h:130};
+      const P2 = {x:1280,y:70,w:150,h:130};
+      rectNode(P1.x,P1.y,P1.w,P1.h,"#efb3c9",p1,[],mode);
+      rectNode(P2.x,P2.y,P2.w,P2.h,"#efb3c9",p2,[],mode);
+
+      const leftG = data.g1.length === 1
+        ? [{...data.g1[0], x:775, y:330}]
+        : [{...data.g1[0], x:725, y:330}, {...data.g1[1], x:825, y:330}];
+
+      const rightG = data.g2.length === 1
+        ? [{...data.g2[0], x:1355, y:330}]
+        : [{...data.g2[0], x:1305, y:330}, {...data.g2[1], x:1405, y:330}];
+
+      leftG.forEach(g=>{
+        line(P1.x + P1.w/2, P1.y + P1.h, g.x, g.y - 48, 5);
+        circleNode(g.x, g.y, 48, "#fcb24a", g.a, mode);
+      });
+
+      rightG.forEach(g=>{
+        line(P2.x + P2.w/2, P2.y + P2.h, g.x, g.y - 48, 5);
+        circleNode(g.x, g.y, 48, "#fcb24a", g.a, mode);
+      });
+
+      const combos = data.combos;
+      const maxShow = Math.min(4, combos.length);
+      const show = combos.slice(0, maxShow);
+
+      const boxW = 180, boxH = 108, y = 600;
+      let centers = [];
+
+      if ((mode === "xlinked" || mode === "abo") && maxShow === 4 && leftG.length === 2 && rightG.length === 2) {
+        centers = [leftG[0].x, 955, 1165, rightG[1].x];
+      } else {
+        const gap = 70;
+        const total = maxShow * boxW + (maxShow - 1) * gap;
+        const start = (W - total) / 2 + boxW / 2;
+        for(let i=0;i<maxShow;i++) centers.push(start + i * (boxW + gap));
+      }
+
+      const f1Centers = [];
+      for(let i=0;i<maxShow;i++){
+        const c = show[i];
+        const cx = centers[i];
+        const x = cx - boxW/2;
+
+        rectNode(
+          x, y, boxW, boxH, "#ecfeff",
+          c.child,
+          childSubLines(mode, c.child, c.p),
+          mode
+        );
+        f1Centers.push({ x:cx, y });
+      }
+
+      if(leftG.length === 1 && rightG.length === 1){
+        const center = f1Centers[0];
+        line(leftG[0].x, leftG[0].y + 32, center.x, center.y, 5);
+        line(rightG[0].x, rightG[0].y + 32, center.x, center.y, 5);
+      } else {
+        const leftMap = {};
+        leftG.forEach(g=>{ if(!(g.a in leftMap)) leftMap[g.a] = g; });
+
+        const rightMap = {};
+        rightG.forEach(g=>{ if(!(g.a in rightMap)) rightMap[g.a] = g; });
+
+        for(let i=0;i<maxShow;i++){
+          const c = show[i];
+          const target = f1Centers[i];
+          const L = leftMap[c.left] || leftG[0];
+          const R = rightMap[c.right] || rightG[0];
+
+          let x1L = L.x, y1L = L.y + 32, x2L = target.x, y2L = target.y;
+          let x1R = R.x, y1R = R.y + 32, x2R = target.x, y2R = target.y;
+
+          if (mode === "xlinked" && i === 0) x2L = x1L;
+          if (mode === "xlinked" && i === maxShow - 1) x2R = x1R;
+
+          if (mode === "abo" && i === 0) x2L = x1L;
+          if (mode === "abo" && i === maxShow - 1) x2R = x1R;
+
+          line(x1L, y1L, x2L, y2L, 4.5);
+          line(x1R, y1R, x2R, y2R, 4.5);
+        }
+      }
+    }
+
+    function fillOptions(sel, arr, value, mode){
+      clear(sel);
+      arr.forEach(v=>{
+        const op = document.createElement("option");
+        op.value = v;
+        op.textContent = displayOption(mode, v);
+        sel.appendChild(op);
+      });
+      sel.value = value && arr.includes(value) ? value : arr[0];
+    }
+
+    function setupMode(){
+      const m = modeEl.value;
+      const c = CFG[m];
+
+      p1LabelEl.textContent = c.p1Label;
+      p2LabelEl.textContent = c.p2Label;
+      hintEl.textContent = c.hint;
+
+      fillOptions(p1El, c.options1, c.options1[0], m);
+      fillOptions(p2El, c.options2, c.options2[0], m);
+
+      if(m === "xlinked"){
+        p1El.value = "XTXt";
+        p2El.value = "XtY";
+      } else {
+        p1El.value = "IAi";
+        p2El.value = "IBi";
+      }
+
+      draw(m, p1El.value, p2El.value);
+    }
+
+    modeEl.addEventListener("change", setupMode);
+    p1El.addEventListener("change", ()=>draw(modeEl.value, p1El.value, p2El.value));
+    p2El.addEventListener("change", ()=>draw(modeEl.value, p1El.value, p2El.value));
+
+    setupMode();
+  </script>
+</body>
+</html>
